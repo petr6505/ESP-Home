@@ -1,0 +1,102 @@
+esphome:
+  name: 9-button-controller
+  friendly_name: 9 button controller
+
+esp32:
+  board: esp32-c3-devkitm-1
+  variant: esp32c3
+
+logger:
+  level: VERY_VERBOSE
+
+api:
+
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: NONE
+  output_power: 17dB
+  manual_ip:
+    static_ip: 192.168.0.16 
+    gateway: 192.168.0.1     
+    subnet: 255.255.255.0
+
+matrix_keypad:
+  id: moje_klavesnice
+  has_diodes: true
+
+  rows:
+    - pin: 3
+    - pin: 1
+    - pin: 0
+  columns:
+    - pin: 10
+    - pin: 20
+    - pin: 21
+
+binary_sensor:
+  - platform: matrix_keypad
+    id: button_1
+    name: "Tlačítko 1"
+    keypad_id: moje_klavesnice
+    row: 0
+    col: 0
+    
+  - platform: matrix_keypad
+    id: button_2
+    name: "Tlačítko 2"
+    keypad_id: moje_klavesnice
+    row: 0
+    col: 1
+
+  - platform: matrix_keypad
+    id: button_3
+    name: "Tlačítko 3"
+    keypad_id: moje_klavesnice
+    row: 0
+    col: 2
+
+  - platform: matrix_keypad
+    id: button_4
+    name: "Tlačítko 4"
+    keypad_id: moje_klavesnice
+    row: 1
+    col: 0
+
+  - platform: matrix_keypad
+    id: button_5
+    name: "Tlačítko 5"
+    keypad_id: moje_klavesnice
+    row: 1
+    col: 1
+
+  - platform: matrix_keypad
+    id: button_6
+    name: "Tlačítko 6"
+    keypad_id: moje_klavesnice
+    row: 1
+    col: 2
+
+  - platform: matrix_keypad
+    id: button_7
+    name: "Tlačítko 7"
+    keypad_id: moje_klavesnice
+    row: 2
+    col: 0
+
+  - platform: matrix_keypad
+    id: button_8
+    name: "Tlačítko 8"
+    keypad_id: moje_klavesnice
+    row: 2
+    col: 1
+
+  - platform: matrix_keypad
+    id: button_9
+    name: "Tlačítko 9"
+    keypad_id: moje_klavesnice
+    row: 2
+    col: 2

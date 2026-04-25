@@ -1,0 +1,86 @@
+esphome:
+  name: co2-monitor
+  friendly_name: MCH3 CO2 Sensor
+
+esp32:
+  board: esp32-c3-devkitc-02
+  framework:
+    type: arduino
+
+logger:
+  hardware_uart: USB_CDC
+
+api:
+
+ota:
+  - platform: esphome
+    
+wifi:
+  ssid: "Katro-TPlink"
+  password: "1523983abbtplink"
+
+  ap:
+    ssid: "Mch3-Co2-Sniffer"
+    password: ""
+
+# Define the UART bus for the CO2 Sensor
+uart:
+  id: uart_bus
+  rx_pin: GPIO7
+  tx_pin: GPIO20  # Dummy pin
+  baud_rate: 9600
+
+# Create a template sensor to hold the parsed value
+sensor:
+  - platform: template
+    name: "MCH3 CO2"
+    id: co2_value
+    unit_of_measurement: "ppm"
+    device_class: carbon_dioxide
+    state_class: measurement
+    accuracy_decimals: 0
+    filters:
+      - offset: 55
+      - sliding_window_moving_average:
+          window_size: 5
+          send_every: 1
+
+interval:
+  - interval: 500ms
+    then:
+      - lambda: |-
+          // Look for CM1107 response: Header (0x16) + Len (0x05) + Cmd (0x01)
+          // Loop as long as we have at least 8 bytes (full packet size)
+          while (id(uart_bus).available() >= 8) {
+            uint8_t byte1;
+            id(uart_bus).peek_byte(&byte1);
+
+            // Check if the first byte is the Header 0x16
+            if (byte1 != 0x16) {
+              // It is not the header. Read it to discard it and try the next one.
+              id(uart_bus).read_byte(&byte1);
+              continue;
+            }
+
+            //Found a header! Read the full 8-byte packet
+            std::vector<uint8_t> bytes;
+            bytes.resize(8);
+            if (!id(uart_bus).read_array(&bytes[0], 8)) {
+              return;
+            }
+
+            // Verify packet structure: Length (0x05) and Command (0x01)
+            // Based on datasheet protocol [cite: 236]
+            if (bytes[1] == 0x05 && bytes[2] == 0x01) {
+              
+              // Extract CO2: High Byte * 256 + Low Byte
+              int co2 = bytes[3] * 256 + bytes[4];
+              
+              // Publish valid reading to Home Assistant
+              if (co2 > 0 && co2 < 5000) {
+                 id(co2_value).publish_state(co2);
+                 ESP_LOGD("custom", "CO2 Packet Received: %d ppm", co2);
+              }
+            }
+          }
+        

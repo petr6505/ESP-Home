@@ -1,0 +1,363 @@
+esphome:
+  name: led-matrix-clock
+  friendly_name: LED matrix clock
+  on_boot:
+    priority: 800
+    then:
+      - delay: 5s   # let wifi + SNTP settle before display logic starts
+
+esp32:
+  board: esp32-c3-devkitm-1
+  flash_size: 4MB
+  framework:
+    type: arduino
+
+logger:
+
+ota:
+  platform: esphome
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: NONE
+  output_power: 17dB
+  manual_ip:
+    static_ip: 192.168.0.17
+    gateway: 192.168.0.1     
+    subnet: 255.255.255.0
+    dns1: 192.168.0.1
+
+captive_portal:
+
+time:
+  - platform: sntp
+    id: sntp_time
+    timezone: Europe/Prague
+    servers:
+      - 0.pool.ntp.org
+      - 1.pool.ntp.org
+
+# ─────────────────────────────────────────────
+# SPI + Display
+# ─────────────────────────────────────────────
+spi:
+  clk_pin: GPIO5
+  mosi_pin: GPIO4      # DIN
+  interface: software  # Forces bit-banged SPI
+
+display:
+  - platform: max7219digit
+    id: led_matrix
+    cs_pin: GPIO10
+    num_chips: 4        # 4× 8×8 panels chained = 32px wide
+    intensity: 1        # Boot at lowest setting (0 is min, 15 is max)
+    reverse_enable: false
+    lambda: |-
+      // ── Sleep window: blank the display ──────────────────────────
+      if (id(sleep_enabled)) {
+        auto now = id(sntp_time).now();
+        if (now.is_valid()) {
+          int h = now.hour;
+          int off_h = id(sleep_hour_off);
+          int on_h  = id(sleep_hour_on);
+          bool in_sleep;
+          if (off_h < on_h) {
+            in_sleep = (h >= off_h || h < on_h);
+          } else {
+            in_sleep = (h >= off_h && h < on_h);
+          }
+          if (in_sleep) {
+            it.clear();
+            return;
+          }
+        }
+      }
+
+      // ── Custom message / scrolling ────────────────────────────────
+      if (id(show_custom_msg)) {
+        std::string msg = id(custom_message);
+        int char_w   = 6;        // Silkscreen digits + space
+        int display_w = 32;      
+        int text_w   = msg.size() * char_w;
+        
+        // -1 for 8px pixel fonts to not be cut off the bottom
+        int y = -1;              
+
+        if (text_w <= display_w) {
+          int x = (display_w - text_w) / 2;
+          it.print(x, y, id(font_msg), msg.c_str());
+        } else {
+          it.print(-id(scroll_offset), y, id(font_msg), msg.c_str());
+        }
+        return;
+      }
+
+      // ── Stretched Clock Face (100% Custom 5x8 Bitmaps) ────────────
+      auto now = id(sntp_time).now();
+      
+      if (now.is_valid()) {
+        int h1 = now.hour / 10;
+        int h2 = now.hour % 10;
+        int m1 = now.minute / 10;
+        int m2 = now.minute % 10;
+        
+        // Custom explicit 5x8 pixel design for ultimate sharpness. 
+        const uint8_t digits[10][8] = {
+          {0x0E, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x0E}, // 0
+          {0x04, 0x0C, 0x14, 0x04, 0x04, 0x04, 0x04, 0x04}, // 1
+          {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x10, 0x1F}, // 2
+          {0x0E, 0x11, 0x01, 0x06, 0x01, 0x01, 0x11, 0x0E}, // 3
+          {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02, 0x02}, // 4
+          {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x01, 0x11, 0x0E}, // 5
+          {0x07, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x11, 0x0E}, // 6
+          {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08, 0x08}, // 7
+          {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x11, 0x0E}, // 8
+          {0x0E, 0x11, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x1C}  // 9
+        };
+
+        // Helper function to draw a digit from the array
+        auto draw_digit = [&](int start_x, int digit) {
+          for (int r = 0; r < 8; r++) {
+            for (int c = 0; c < 5; c++) {
+              if (digits[digit][r] & (1 << (4 - c))) {
+                // FIXED: Added COLOR_ON to explicitly turn the LED on
+                it.draw_pixel_at(start_x + c, r, COLOR_ON);
+              }
+            }
+          }
+        };
+
+        //centered alignment across 32 pixels
+        draw_digit(1, h1);    // Pixels 1-5
+        draw_digit(8, h2);    // Pixels 8-12
+        
+        // Draw 2x2 custom colon
+        it.filled_rectangle(15, 2, 2, 2); // Top dot
+        it.filled_rectangle(15, 5, 2, 2); // Bottom dot
+        
+        draw_digit(19, m1);   // Pixels 19-23
+        draw_digit(26, m2);   // Pixels 26-30
+        
+      } else {
+        // Fallback before time syncs
+        it.filled_rectangle(1, 4, 5, 1);
+        it.filled_rectangle(8, 4, 5, 1);
+        it.filled_rectangle(15, 2, 2, 2);
+        it.filled_rectangle(15, 5, 2, 2);
+        it.filled_rectangle(19, 4, 5, 1);
+        it.filled_rectangle(26, 4, 5, 1);
+      }
+
+# ─────────────────────────────────────────────
+# Fonts
+# ─────────────────────────────────────────────
+font:
+  - file: "gfonts://Silkscreen"
+    id: font_msg
+    size: 8
+    glyphs: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 !.,:-_'\"()@#%&+=/?"
+
+# ─────────────────────────────────────────────
+# Globals
+# ─────────────────────────────────────────────
+globals:
+  - id: show_custom_msg
+    type: bool
+    restore_value: no
+    initial_value: 'false'
+
+  - id: custom_message
+    type: std::string
+    restore_value: no
+    initial_value: '""'
+
+  - id: msg_duration_s
+    type: int
+    restore_value: no
+    initial_value: '10'
+
+  - id: msg_timer
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+  - id: scroll_offset
+    type: int
+    restore_value: no
+    initial_value: '0'
+
+  - id: sleep_enabled
+    type: bool
+    restore_value: yes
+    initial_value: 'false'
+
+  - id: sleep_hour_off
+    type: int
+    restore_value: yes
+    initial_value: '23'
+
+  - id: sleep_hour_on
+    type: int
+    restore_value: yes
+    initial_value: '7'
+
+# ─────────────────────────────────────────────
+# Select Component (Home Assistant Dropdown)
+# ─────────────────────────────────────────────
+select:
+  - platform: template
+    name: "Brightness Setting"
+    id: brightness_select
+    icon: "mdi:brightness-6"
+    options:
+      - "Low"
+      - "Medium"
+      - "High"
+    initial_option: "Low"
+    optimistic: true
+    restore_value: false
+    set_action:
+      - lambda: |-
+          int level = 1; 
+          std::string msg = "LOW";
+          
+          if (x == "Medium") { 
+            level = 7; 
+            msg = "MID"; 
+          } else if (x == "High") { 
+            level = 15; 
+            msg = "MAX"; 
+          }
+          
+          // Apply brightness to hardware
+          id(led_matrix).set_intensity(level);
+          
+          // Trigger the 3-second display message
+          id(custom_message)  = msg;
+          id(msg_duration_s)  = 3;
+          id(msg_timer)       = 0;
+          id(scroll_offset)   = 0;
+          id(show_custom_msg) = true;
+
+# ─────────────────────────────────────────────
+# Interval — scrolling + message timer
+# ─────────────────────────────────────────────
+interval:
+  - interval: 80ms          
+    then:
+      - lambda: |-
+          if (!id(show_custom_msg)) return;
+
+          std::string msg = id(custom_message);
+          int char_w    = 6;  
+          int display_w = 32;
+          int text_w    = (int)msg.size() * char_w;
+
+          if (text_w <= display_w) return;
+
+          id(scroll_offset) = id(scroll_offset) + 1;
+          if (id(scroll_offset) > text_w + display_w) {
+            id(scroll_offset) = -display_w;
+          }
+
+  - interval: 1s            
+    then:
+      - lambda: |-
+          if (!id(show_custom_msg)) return;
+          if (id(msg_duration_s) <= 0) return;
+
+          id(msg_timer) = id(msg_timer) + 1;
+          if (id(msg_timer) >= id(msg_duration_s)) {
+            id(show_custom_msg) = false;
+            id(custom_message)  = "";
+            id(scroll_offset)   = 0;
+            id(msg_timer)       = 0;
+          }
+
+# ─────────────────────────────────────────────
+# Buttons
+# ─────────────────────────────────────────────
+binary_sensor:
+
+  # BTN 1 — Brightness cycle (GPIO 3)
+  - platform: gpio
+    pin:
+      number: GPIO3
+      mode: { input: true, pullup: true }
+      inverted: true
+    name: "Brightness Button"
+    id: btn_brightness
+    filters:
+      - delayed_on: 20ms
+    on_press:
+      then:
+        - lambda: |-
+            // FIXED: Using active_index() to avoid string deprecation warnings
+            size_t current = id(brightness_select).active_index().value_or(0);
+            
+            if (current == 0) { // Currently Low
+              id(brightness_select).make_call().set_option("Medium").perform();
+            } else if (current == 1) { // Currently Medium
+              id(brightness_select).make_call().set_option("High").perform();
+            } else { // Currently High
+              id(brightness_select).make_call().set_option("Low").perform();
+            }
+
+  # BTN 2 — HA-programmable (GPIO 1)
+  - platform: gpio
+    pin:
+      number: GPIO1
+      mode: { input: true, pullup: true }
+      inverted: true
+    name: "Button 2"
+    id: btn2
+    filters:
+      - delayed_on: 20ms
+
+  # BTN 3 — HA-programmable (GPIO 0)
+  - platform: gpio
+    pin:
+      number: GPIO0
+      mode: { input: true, pullup: true }
+      inverted: true
+    name: "Button 3"
+    id: btn3
+    filters:
+      - delayed_on: 20ms
+
+# ─────────────────────────────────────────────
+# HA Services
+# ─────────────────────────────────────────────
+api:
+  services:
+    - service: show_message
+      variables:
+        message: string
+        duration_s: int
+      then:
+        - lambda: |-
+            id(custom_message)  = message;
+            id(msg_duration_s)  = duration_s;
+            id(msg_timer)       = 0;
+            id(scroll_offset)   = 0;
+            id(show_custom_msg) = true;
+
+    - service: clear_message
+      then:
+        - lambda: |-
+            id(show_custom_msg) = false;
+            id(custom_message)  = "";
+            id(scroll_offset)   = 0;
+            id(msg_timer)       = 0;
+
+    - service: set_sleep_window
+      variables:
+        enabled: bool
+        hour_off: int
+        hour_on: int
+      then:
+        - lambda: |-
+            id(sleep_enabled)  = enabled;
+            id(sleep_hour_off) = hour_off;
+            id(sleep_hour_on)  = hour_on;
