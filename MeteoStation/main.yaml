@@ -1,0 +1,115 @@
+esphome:
+  name: esp32c3_env_sensors
+  friendly_name: Meteo Station
+
+esp32:
+  board: esp32-c3-devkitm-1
+  framework:
+    type: esp-idf
+
+logger:
+api:
+ota:
+  - platform: esphome
+
+wifi:
+  ssid: "Katro-TPlink"
+  password: "1523983abbtplink"
+  output_power: 17dB
+  power_save_mode: none
+
+i2c:
+  sda: GPIO8
+  scl: GPIO9
+  scan: true
+
+sensor:
+  # ------------------------------------------------
+  # PHYSICAL SENSORS (Hidden from Home Assistant)
+  # ------------------------------------------------
+  - platform: aht10
+    id: aht_sensor
+    temperature:
+      id: aht_temperature_raw
+      internal: true
+    humidity:
+      id: aht_humidity_raw
+      internal: true
+    update_interval: 10s
+
+  - platform: bmp280_i2c
+    id: bmp_sensor
+    temperature:
+      id: bmp_temperature_raw
+      internal: true
+      oversampling: 16x
+    pressure:
+      id: bmp_pressure_raw
+      internal: true
+    address: 0x77
+    update_interval: 10s
+
+  # ------------------------------------------------
+  # EXPOSED SENSORS (With Calibration Applied)
+  # ------------------------------------------------
+  
+  # AHT20 Temperature - Calibrated
+  - platform: template
+    id: aht_temperature_sensor
+    name: "AHT20 Temperature (corrected)"
+    unit_of_measurement: "°C"
+    device_class: "temperature"
+    state_class: "measurement"
+    lambda: |-
+      return id(aht_temperature_raw).state;
+    update_interval: 10s
+    filters:
+      - calibrate_linear:
+          # Low range
+          - 5.7 -> 2.15
+          # Mid-Low range
+          - 8.2 -> 6.2 
+          # Mid range
+          - 19.3 -> 17.1
+          # High range
+          - 26.4 -> 22.2
+      - round: 1
+
+  # BMP280 Temperature
+  - platform: template
+    id: bmp_temperature_sensor
+    name: "BMP280 Temperature"
+    unit_of_measurement: "°C"
+    device_class: "temperature"
+    state_class: "measurement"
+    lambda: |-
+      return id(bmp_temperature_raw).state;
+    update_interval: 10s
+    filters:
+      - round: 1
+
+  # AHT20 Humidity
+  - platform: template
+    id: humidity_sensor
+    name: "AHT20 Humidity"
+    unit_of_measurement: "%"
+    device_class: "humidity"
+    state_class: "measurement"
+    lambda: |-
+      return id(aht_humidity_raw).state;
+    update_interval: 10s
+    filters:
+      - round: 1
+
+  # BMP280 Pressure
+  - platform: template
+    id: pressure_sensor
+    name: "BMP280 Pressure"
+    unit_of_measurement: "hPa"
+    device_class: "pressure"
+    state_class: "measurement"
+    lambda: |-
+      return id(bmp_pressure_raw).state;
+    update_interval: 10s
+    filters:
+      - round: 1
