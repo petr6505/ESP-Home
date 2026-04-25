@@ -13,10 +13,14 @@ ota:
   - platform: esphome
 
 wifi:
-  ssid: "Katro-TPlink"
-  password: "1523983abbtplink"
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  power_save_mode: NONE
   output_power: 17dB
-  power_save_mode: none
+  manual_ip:
+    static_ip: 192.168.0.15 
+    gateway: 192.168.0.1     
+    subnet: 255.255.255.0
 
 i2c:
   sda: GPIO8
